@@ -10,27 +10,32 @@ Laboratoire pédagogique Infrastructure as Code déployant une architecture AWS 
 
 ## Architecture
 
-![Architecture AWS Cloud Security Lab](Architecture.png)
+```mermaid
+flowchart LR
+    client["Client autorisé /32"] --> waf["AWS WAF"]
 
-Le trafic suit le chemin principal suivant :
+    subgraph appvpc["VPC Application — 10.0.0.0/16"]
+        alb["ALB public — 2 AZ"] --> web["Web / Nginx — 2 EC2 privées"]
+        web --> api["API — 2 EC2 privées"]
+        api --> rds["RDS PostgreSQL — privé et chiffré"]
+    end
 
-```text
-Client autorisé
-      │ HTTP/80
-      ▼
-AWS WAF ──► ALB public (2 AZ)
-                │
-                ▼
-        Web/Nginx privé (2 EC2)
-                │ TCP/8000
-                ▼
-        API privée (2 EC2)
-                │ TCP/5432
-                ▼
-         PostgreSQL RDS privé
+    waf --> alb
+    web --> tgw["Transit Gateway"]
+    api --> tgw
 
-Sortie des couches privées
-      └─► Transit Gateway ─► VPC Inspection ─► Network Firewall ─► NAT Gateway ─► Internet
+    subgraph inspection["VPC Inspection — 10.1.0.0/16"]
+        fw["AWS Network Firewall — 2 AZ"] --> nat["NAT Gateway par AZ"]
+    end
+
+    tgw --> fw
+    nat --> internet["Internet"]
+
+    waf -. journaux .-> logs["CloudWatch Logs"]
+    fw -. journaux .-> logs
+    appvpc -. VPC Flow Logs .-> logs
+
+    gd["GuardDuty"] --> eb["EventBridge"] --> lambda["Lambda"] --> sns["SNS / e-mail"]
 ```
 
 ### Contrôles mis en œuvre
