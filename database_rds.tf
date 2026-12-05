@@ -1,4 +1,17 @@
+# ==============================================================================
+# FICHIER : database_rds.tf
+# BASE POSTGRESQL RDS
+#
+# Rôle : Crée le subnet group DB et l’instance PostgreSQL privée awslab.
+# Liens : Deux subnets DB ne signifient pas Multi-AZ : multi_az=false est conservé. Le mot de passe master est géré par RDS dans Secrets Manager.
+# Les fichiers .tf de ce dossier forment un même module ; leur ordre de nom
+# ne fixe pas l’ordre de création. Les références et depends_on le déterminent.
+# ==============================================================================
+
 # Regroupe les deux subnets privés dans lesquels RDS pourra placer PostgreSQL.
+
+# --- aws_db_subnet_group.database ---
+# Liste les subnets privés où RDS peut placer son instance ; ne crée pas de réplication.
 resource "aws_db_subnet_group" "database" {
   name        = "aws-lab-database"
   description = "Private database subnets in eu-west-3a and eu-west-3b"
@@ -9,6 +22,9 @@ resource "aws_db_subnet_group" "database" {
   ]
 }
 
+
+# --- aws_db_instance.database ---
+# Instance PostgreSQL privée. Le bootstrap SSM crée les tables SQL après disponibilité de RDS.
 resource "aws_db_instance" "database" {
   identifier     = "aws-lab-postgres"
   engine         = "postgres"
@@ -28,9 +44,11 @@ resource "aws_db_instance" "database" {
   db_subnet_group_name   = aws_db_subnet_group.database.name
   vpc_security_group_ids = [aws_security_group.database.id]
   publicly_accessible    = false
-  multi_az               = false
+  # false conserve une base Single-AZ, même si le subnet group couvre A et B.
+  multi_az = false
 
   # Pour ce lab jetable, la suppression ne crée pas de snapshot final.
+  # true : la destruction de RDS ne crée pas de snapshot final ; données non conservées par ce mécanisme.
   skip_final_snapshot = true
 
   tags = {

@@ -1,10 +1,23 @@
 # ==============================================================================
+# FICHIER : security_groups.tf
+# SEGMENTATION DES COUCHES
+#
+# Rôle : Déclare les SG ALB, Web, Application et Database, ainsi que leurs règles séparées.
+# Liens : Chaîne autorisée : poste → ALB:80 → Web:80 → App:8000 → RDS:5432. Les réponses aux connexions autorisées sont suivies par les SG stateful.
+# Les fichiers .tf de ce dossier forment un même module ; leur ordre de nom
+# ne fixe pas l’ordre de création. Les références et depends_on le déterminent.
+# ==============================================================================
+
+# ==============================================================================
 # SECURITY GROUP DE L'ALB
 # Placé dans le VPC Application.
 # Les règles sont déclarées séparément.
 # Ce bloc crée uniquement le groupe, pas encore l'ALB.
 # ==============================================================================
 
+
+# --- aws_security_group.alb ---
+# Groupe de sécurité attaché aux ressources ; les règles sont définies dans des blocs distincts.
 resource "aws_security_group" "alb" {
   name        = "aws-lab-alb-sg"
   description = "Public ALB - restricted client access"
@@ -21,9 +34,12 @@ resource "aws_security_group" "alb" {
 # TON POSTE VERS L'ALB — HTTP
 # Autorise TCP/80 depuis ton IP publique uniquement.
 # L'adresse est fournie par allowed_client_cidr dans terraform.tfvars.
-# La sortie vers la couche Web sera ajoutée ensuite.
+# La sortie vers Web est définie plus bas par alb_to_web.
 # ==============================================================================
 
+
+# --- aws_vpc_security_group_ingress_rule.client_to_alb ---
+# Autorise un flux entrant vers le SG cible, depuis le CIDR ou SG indiqué.
 resource "aws_vpc_security_group_ingress_rule" "client_to_alb" {
   security_group_id = aws_security_group.alb.id
 
@@ -37,10 +53,13 @@ resource "aws_vpc_security_group_ingress_rule" "client_to_alb" {
 # ==============================================================================
 # SECURITY GROUP DE LA COUCHE WEB
 # Destiné à l'instance Nginx dans le subnet private-web.
-# L'entrée HTTP sera autorisée uniquement depuis le Security Group de l'ALB.
-# Ce bloc ne crée pas encore l'instance Web.
+# L'entrée HTTP est autorisée uniquement depuis le Security Group de l'ALB.
+# Ce bloc définit le SG ; les EC2 sont créées dans compute_web.tf.
 # ==============================================================================
 
+
+# --- aws_security_group.web ---
+# Groupe de sécurité attaché aux ressources ; les règles sont définies dans des blocs distincts.
 resource "aws_security_group" "web" {
   name        = "aws-lab-web-sg"
   description = "Private web tier"
@@ -59,6 +78,9 @@ resource "aws_security_group" "web" {
 # Cette connexion servira aux requêtes HTTP et aux health checks.
 # ==============================================================================
 
+
+# --- aws_vpc_security_group_egress_rule.alb_to_web ---
+# Autorise un flux sortant depuis le SG cible, vers le CIDR ou SG indiqué.
 resource "aws_vpc_security_group_egress_rule" "alb_to_web" {
   security_group_id = aws_security_group.alb.id
 
@@ -75,6 +97,9 @@ resource "aws_vpc_security_group_egress_rule" "alb_to_web" {
 # Aucune entrée depuis Internet ou depuis tout le VPC n'est ouverte.
 # ==============================================================================
 
+
+# --- aws_vpc_security_group_ingress_rule.web_from_alb ---
+# Autorise un flux entrant vers le SG cible, depuis le CIDR ou SG indiqué.
 resource "aws_vpc_security_group_ingress_rule" "web_from_alb" {
   security_group_id = aws_security_group.web.id
 
@@ -89,9 +114,12 @@ resource "aws_vpc_security_group_ingress_rule" "web_from_alb" {
 # SECURITY GROUP DE LA COUCHE APPLICATION                                      #
 # Destiné à l'EC2 qui hébergera notre API Python dans private-app.             #
 # L'entrée sur TCP/8000 sera limitée au Security Group Web.                    #
-# Ce bloc ne crée pas encore l'instance Application.                           #
+# Ce bloc définit le SG ; les EC2 sont créées dans compute_application.tf.    #
 # ============================================================================== 
 
+
+# --- aws_security_group.application ---
+# Groupe de sécurité attaché aux ressources ; les règles sont définies dans des blocs distincts.
 resource "aws_security_group" "application" {
   name        = "aws-lab-application-sg"
   description = "Private application tier"
@@ -109,6 +137,9 @@ resource "aws_security_group" "application" {
 # Autorise Nginx à joindre l'API sur les interfaces portant le groupe Application.
 # ==============================================================================
 
+
+# --- aws_vpc_security_group_egress_rule.web_to_application ---
+# Autorise un flux sortant depuis le SG cible, vers le CIDR ou SG indiqué.
 resource "aws_vpc_security_group_egress_rule" "web_to_application" {
   security_group_id = aws_security_group.web.id
 
@@ -125,6 +156,9 @@ resource "aws_vpc_security_group_egress_rule" "web_to_application" {
 # Le groupe ALB et les autres instances ne sont pas autorisés par cette règle.
 # ==============================================================================
 
+
+# --- aws_vpc_security_group_ingress_rule.application_from_web ---
+# Autorise un flux entrant vers le SG cible, depuis le CIDR ou SG indiqué.
 resource "aws_vpc_security_group_ingress_rule" "application_from_web" {
   security_group_id = aws_security_group.application.id
 
@@ -141,6 +175,9 @@ resource "aws_vpc_security_group_ingress_rule" "application_from_web" {
 # une connexion vers la base sur TCP/5432.
 # ==============================================================================
 
+
+# --- aws_security_group.database ---
+# Groupe de sécurité attaché aux ressources ; les règles sont définies dans des blocs distincts.
 resource "aws_security_group" "database" {
   name        = "aws-lab-database-sg"
   description = "Private PostgreSQL tier"
@@ -154,6 +191,9 @@ resource "aws_security_group" "database" {
 }
 
 # Autorise la sortie de l'API vers PostgreSQL.
+
+# --- aws_vpc_security_group_egress_rule.application_to_database ---
+# Autorise un flux sortant depuis le SG cible, vers le CIDR ou SG indiqué.
 resource "aws_vpc_security_group_egress_rule" "application_to_database" {
   security_group_id            = aws_security_group.application.id
   referenced_security_group_id = aws_security_group.database.id
@@ -163,6 +203,9 @@ resource "aws_vpc_security_group_egress_rule" "application_to_database" {
 }
 
 # Autorise l'entrée PostgreSQL depuis le groupe Application.
+
+# --- aws_vpc_security_group_ingress_rule.database_from_application ---
+# Autorise un flux entrant vers le SG cible, depuis le CIDR ou SG indiqué.
 resource "aws_vpc_security_group_ingress_rule" "database_from_application" {
   security_group_id            = aws_security_group.database.id
   referenced_security_group_id = aws_security_group.application.id
@@ -172,7 +215,11 @@ resource "aws_vpc_security_group_ingress_rule" "database_from_application" {
 }
 
 # Une règle de sortie TCP/443 par groupe privé pour SSM et les dépôts HTTPS.
+
+# --- aws_vpc_security_group_egress_rule.private_tiers_https ---
+# Autorise un flux sortant depuis le SG cible, vers le CIDR ou SG indiqué.
 resource "aws_vpc_security_group_egress_rule" "private_tiers_https" {
+  # Une instance du bloc par entrée de cette map ; each.key est la clé et each.value sa valeur.
   for_each = {
     web         = aws_security_group.web.id
     application = aws_security_group.application.id

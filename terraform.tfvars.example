@@ -1,0 +1,5 @@
+aws_profile          = "terraform-admin" # Facultatif : supprimer pour utiliser la chaîne AWS standard
+allowed_client_cidr  = "203.0.113.10/32" # Remplacer par votre IP publique
+security_alert_email = "security@example.com"
+# labshop_commit = "SHA_COMPLET_DU_NOUVEAU_COMMIT"
+# labshop_mode = "secure"

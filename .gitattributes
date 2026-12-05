@@ -1,0 +1,10 @@
+* text=auto
+
+*.hcl text eol=lf
+*.md text eol=lf
+*.py text eol=lf
+*.tf text eol=lf
+*.tftpl text eol=lf
+*.yml text eol=lf
+
+*.png binary

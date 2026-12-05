@@ -1,82 +1,134 @@
-# AWS Secure Architecture — Terraform
+# AWS Cloud Security Lab — Terraform
 
-Infrastructure-as-Code lab for a multi-VPC AWS network architecture in `eu-west-3` (Paris). The current configuration establishes networking foundations and TGW forwarding; it **does not yet deploy AWS Network Firewall, NAT Gateways, or traffic inspection**.
+[![Terraform](https://img.shields.io/badge/Terraform-%E2%89%A5%201.5-7B42BC?logo=terraform)](https://developer.hashicorp.com/terraform)
+[![AWS](https://img.shields.io/badge/AWS-eu--west--3-232F3E?logo=amazonwebservices)](https://aws.amazon.com/)
+[![Terraform CI](https://github.com/yamisukehiro39/aws-cloud-security-lab/actions/workflows/terraform.yml/badge.svg)](https://github.com/yamisukehiro39/aws-cloud-security-lab/actions/workflows/terraform.yml)
 
-## High-level architecture
+Laboratoire pédagogique Infrastructure as Code déployant une architecture AWS multi-couches et multi-AZ, avec inspection centralisée du trafic, journalisation et détection des menaces. L'infrastructure est décrite avec Terraform et déploie l'application de démonstration LabShop par AWS Systems Manager.
+
+> Ce projet crée des ressources AWS facturables, notamment AWS Network Firewall, NAT Gateway, Transit Gateway, RDS et EC2. Consultez le plan Terraform et la tarification AWS avant tout déploiement.
+
+## Architecture
+
+![Architecture AWS Cloud Security Lab](Architecture.png)
+
+Le trafic suit le chemin principal suivant :
 
 ```text
-Application VPC (10.0.0.0/16)
-  Public ALB subnets (two AZs) -> IGW via public route table
-  Private web / app / database subnets -> TGW default route
-  Dedicated TGW subnets (two AZs)
-               |
-               v
-        Central Transit Gateway
-        Application TGW RT: 0.0.0.0/0 -> Inspection attachment
-        Inspection TGW RT: 10.0.0.0/16 -> Application attachment
-               |
-               v
-Inspection VPC (10.1.0.0/16)
-  TGW, firewall-reserved, and NAT-reserved subnets in two AZs
-  (firewall, NAT, endpoint routes, and egress path NOT YET created)
+Client autorisé
+      │ HTTP/80
+      ▼
+AWS WAF ──► ALB public (2 AZ)
+                │
+                ▼
+        Web/Nginx privé (2 EC2)
+                │ TCP/8000
+                ▼
+        API privée (2 EC2)
+                │ TCP/5432
+                ▼
+         PostgreSQL RDS privé
+
+Sortie des couches privées
+      └─► Transit Gateway ─► VPC Inspection ─► Network Firewall ─► NAT Gateway ─► Internet
 ```
 
-**Routing caveat:** TGW routing alone cannot force traffic through a firewall. The Inspection VPC subnet route tables, firewall endpoints, symmetric return routing, and egress components must still be built. At this stage internet egress from private workloads may not work.
+### Contrôles mis en œuvre
 
-## Directory guide
+- segmentation réseau ALB → Web → Application → Base de données par Security Groups ;
+- VPC Application et VPC Inspection répartis sur `eu-west-3a` et `eu-west-3b` ;
+- inspection de sortie avec Transit Gateway et AWS Network Firewall ;
+- AWS WAF avec les groupes gérés Common Rule Set et SQLi Rule Set ;
+- VPC Flow Logs et journaux Network Firewall/WAF dans CloudWatch Logs ;
+- GuardDuty → EventBridge → Lambda → SNS pour les alertes ;
+- accès d'administration aux EC2 par Systems Manager, sans SSH entrant ;
+- mot de passe maître RDS généré et géré par AWS Secrets Manager ;
+- IMDSv2 obligatoire sur les instances EC2 et permissions IAM ciblées.
 
-| Path | Purpose |
+## Structure du dépôt
+
+| Chemin | Rôle |
 |---|---|
-| `main.tf` | Compose VPCs, subnets, TGW attachments, TGW route tables and routes |
-| `provider.tf` | AWS provider, region, CLI profile, caller identity |
-| `outputs.tf` | Export the two VPC IDs and CIDRs |
-| `modules/vpc/` | Create a VPC with DNS features |
-| `modules/subnets/` | Create named subnets in specified AZs |
-| `modules/internet_gateway/` | Attach an IGW |
-| `modules/route_tables/` | Public route table and associations |
-| `modules/private_route_tables/` | One private route table per workload subnet |
-| `modules/transit_gateway/` | Central TGW resource |
-| `modules/tgw_attachment/` | VPC attachment with optional appliance mode |
+| `network_*.tf` | VPC, subnets, routes, Transit Gateway et chemin d'inspection |
+| `compute_*.tf` | AMI et instances Web/Application dans deux AZ |
+| `security_*.tf` | Security Groups, IAM, WAF, Firewall, Flow Logs et GuardDuty |
+| `database_rds.tf` | PostgreSQL privé et chiffré |
+| `load_balancer.tf` | ALB, listener, target group et health checks |
+| `modules/` | Modules Terraform réutilisables et déploiement SSM de LabShop |
+| `lambda/guardduty_alert.py` | Traitement des findings GuardDuty et notification SNS |
+| `tests/` | Contrôles fonctionnels légers après déploiement |
 
-Each module uses `main.tf` for resources, `variables.tf` for inputs (when needed), and `outputs.tf` for outputs.
+La carte détaillée des fichiers et des modules se trouve dans [ORGANISATION.md](ORGANISATION.md).
 
-## Prerequisites
+## Prérequis
 
-- Terraform CLI, AWS CLI and appropriate AWS permissions.
-- AWS credentials configured locally with a named profile `terraform-admin`, or adjust `provider.tf` for your environment. **Do not commit credentials.**
-- AWS region: `eu-west-3`. Existing region resources and AWS service-linked roles can affect applies.
-- Be aware of the ongoing hourly cost of Transit Gateway attachments and any future firewall/NAT resources.
+- Terraform `>= 1.5` ;
+- un compte AWS et des identifiants disponibles via la chaîne standard du provider ;
+- des permissions suffisantes pour les services décrits ;
+- Python 3 pour le smoke test ;
+- une adresse e-mail valide pour confirmer l'abonnement SNS.
 
-## Read-only verification
+## Démarrage rapide
 
 ```powershell
-terraform fmt -check -recursive
+git clone https://github.com/yamisukehiro39/aws-cloud-security-lab.git
+cd aws-cloud-security-lab
+
+Copy-Item terraform.tfvars.example terraform.tfvars
+# Renseigner votre IP publique /32 et l'adresse de notification.
+
 terraform init
+terraform fmt -check -recursive
 terraform validate
-terraform plan
-```
-
-`terraform init` and `plan` may contact AWS/provider registries. Review every plan carefully before deploying. Do not run `apply` simultaneously from two machines.
-
-## Deployment (only with team agreement)
-
-```powershell
 terraform plan -out=lab.tfplan
 terraform apply lab.tfplan
 ```
 
-This repo currently uses local Terraform state unless an external backend is configured. **Local state is not collaboration-safe**: never share state in Git. For shared deployments, agree on and configure a remote backend (such as S3 with locking supported by your chosen Terraform version), migrate existing state carefully, and restrict access. Do not blindly run `terraform apply` from a fresh clone against resources that already exist.
+Le profil `aws_profile` est facultatif. Sans cette variable, le provider utilise la chaîne d'identifiants AWS standard. Ne versionnez jamais `terraform.tfvars`, les fichiers de plan ou le state.
 
-## Current status and next steps
+Après l'apply :
 
-**Implemented:** two VPC definitions, subnet topology, Application IGW/public routing, private route tables, TGW, VPC attachments, TGW route table associations, Application-to-Inspection default forwarding, Inspection-to-Application return route, private subnet default routes to TGW.
+```powershell
+$albDns = terraform output -raw labshop_alb_dns_name
+python .\tests\smoke_labshop.py "http://$albDns"
+```
 
-**Not implemented:** AWS Network Firewall, firewall rule groups/policies, firewall VPC endpoints/routes, NAT egress, VPC Flow Logs, firewall logs, ALB/compute workloads and high-availability inspection path validation.
+Le guide complet est disponible dans [DEPLOIEMENT_LABSHOP.md](DEPLOIEMENT_LABSHOP.md).
 
-Suggested next work: implement inspection VPC route tables and firewall endpoints, test forward/return symmetry per AZ, then add firewall policy/rule groups and logs.
+## Modes de démonstration
 
-## Secrets and Git hygiene
+- `secure` — les actions natives des règles AWS WAF sont appliquées ;
+- `vulnerable` — les détections WAF sont comptées pour les scénarios pédagogiques.
 
-`.gitignore` excludes `.terraform/`, all Terraform state, plan files, `*.tfvars`, credential-like files and local overrides. `.terraform.lock.hcl` is intentionally versioned. Check `git status` and `git diff --cached` before each commit. If a sensitive file was previously committed, `.gitignore` alone does not remove it from Git history.
+Le mode `vulnerable` doit rester limité à un laboratoire isolé avec données fictives. L'entrée ALB est restreinte à `allowed_client_cidr`, attendu au format `/32`.
 
-For team workflow and reviews, read [CONTRIBUTING.md](CONTRIBUTING.md).
+## Limites connues
+
+- l'ALB du laboratoire écoute en HTTP ; ajoutez ACM et un listener HTTPS avant tout usage réel ;
+- RDS est Single-AZ et `skip_final_snapshot = true` afin de faciliter la destruction du lab ;
+- la rétention des journaux est courte (7 jours) pour limiter les coûts ;
+- le backend Terraform distant n'est pas imposé : configurez-en un avec verrouillage avant un travail d'équipe ;
+- ce dépôt est une démonstration pédagogique, pas une référence de production prête à l'emploi.
+
+## Validation continue
+
+La GitHub Action exécute automatiquement :
+
+```text
+terraform fmt -check -recursive
+terraform init -backend=false
+terraform validate
+```
+
+Une validation réussie ne remplace pas la revue d'un `terraform plan` dans le compte cible.
+
+## Encadrement et contribution à l'architecture
+
+- **Encadrante :** [Dr Ing. Chaïmaâ Kissi](https://www.linkedin.com/in/dr-ing-cha%C3%AFma%C3%A2-kissi-40017278/)
+- **Architecture proposée par :** [Khalid Amatoch](https://www.linkedin.com/in/khalid-amatoch/)
+
+Merci pour leur accompagnement, leurs orientations et la proposition de cette architecture de sécurité cloud.
+
+## Contribution et sécurité
+
+Consultez [CONTRIBUTING.md](CONTRIBUTING.md) avant toute modification. Pour signaler une vulnérabilité sans l'exposer publiquement, suivez [SECURITY.md](SECURITY.md).

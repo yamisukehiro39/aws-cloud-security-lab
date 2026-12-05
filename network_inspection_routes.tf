@@ -1,4 +1,14 @@
 # ==============================================================================
+# FICHIER : network_inspection_routes.tf
+# TRAFFIC STEERING ET CHEMIN RETOUR
+#
+# Rôle : Impose le parcours TGW → endpoint Firewall → NAT → IGW à la sortie.
+# Liens : Les routes vers 10.0.0.0/16 ramènent le retour NAT → Firewall → TGW. Les maps indexées par AZ évitent de mélanger les endpoints A et B.
+# Les fichiers .tf de ce dossier forment un même module ; leur ordre de nom
+# ne fixe pas l’ordre de création. Les références et depends_on le déterminent.
+# ==============================================================================
+
+# ==============================================================================
 # ROUTAGE INSPECTION — SUBNETS TGW VERS FIREWALL
 # Crée une table de routage par subnet TGW du VPC Inspection.
 # Chaque table envoie les destinations externes vers l'endpoint Firewall
@@ -19,7 +29,11 @@ locals {
 }
 
 # Une table par AZ.
+
+# --- aws_route_table.inspection_tgw ---
+# Table de routage du VPC ; les blocs aws_route ajoutent les destinations et leurs cibles.
 resource "aws_route_table" "inspection_tgw" {
+  # Une instance du bloc par entrée de cette map ; each.key est la clé et each.value sa valeur.
   for_each = local.inspection_tgw_subnets
 
   vpc_id = module.inspection_vpc.vpc_id
@@ -32,7 +46,11 @@ resource "aws_route_table" "inspection_tgw" {
 }
 
 # Associe chaque subnet TGW à sa table.
+
+# --- aws_route_table_association.inspection_tgw ---
+# Lie explicitement le subnet à sa table afin de ne pas utiliser la table principale par défaut.
 resource "aws_route_table_association" "inspection_tgw" {
+  # Une instance du bloc par entrée de cette map ; each.key est la clé et each.value sa valeur.
   for_each = local.inspection_tgw_subnets
 
   subnet_id      = each.value
@@ -40,7 +58,11 @@ resource "aws_route_table_association" "inspection_tgw" {
 }
 
 # Envoie le trafic vers l'endpoint Firewall de la même AZ.
+
+# --- aws_route.inspection_tgw_to_firewall ---
+# Aller : tout trafic non local reçu du TGW passe par l’endpoint Firewall de la même AZ.
 resource "aws_route" "inspection_tgw_to_firewall" {
+  # Une instance du bloc par entrée de cette map ; each.key est la clé et each.value sa valeur.
   for_each = local.inspection_tgw_subnets
 
   route_table_id         = aws_route_table.inspection_tgw[each.key].id
@@ -54,7 +76,11 @@ resource "aws_route" "inspection_tgw_to_firewall" {
 # l'endpoint Firewall de sa zone sur le chemin retour.
 # ==============================================================================
 
+
+# --- aws_route_table.inspection_nat ---
+# Table de routage du VPC ; les blocs aws_route ajoutent les destinations et leurs cibles.
 resource "aws_route_table" "inspection_nat" {
+  # Une instance du bloc par entrée de cette map ; each.key est la clé et each.value sa valeur.
   for_each = local.inspection_nat_subnets
 
   vpc_id = module.inspection_vpc.vpc_id
@@ -67,7 +93,11 @@ resource "aws_route_table" "inspection_nat" {
 }
 
 # Associe chaque subnet NAT à sa table.
+
+# --- aws_route_table_association.inspection_nat ---
+# Lie explicitement le subnet à sa table afin de ne pas utiliser la table principale par défaut.
 resource "aws_route_table_association" "inspection_nat" {
+  # Une instance du bloc par entrée de cette map ; each.key est la clé et each.value sa valeur.
   for_each = local.inspection_nat_subnets
 
   subnet_id      = each.value
@@ -79,7 +109,11 @@ resource "aws_route_table_association" "inspection_nat" {
 # Les destinations externes sont acheminées vers l'IGW Inspection.
 # ==============================================================================
 
+
+# --- aws_route.inspection_nat_to_internet ---
+# Aller : sortie du subnet NAT vers l’IGW Inspection.
 resource "aws_route" "inspection_nat_to_internet" {
+  # Une instance du bloc par entrée de cette map ; each.key est la clé et each.value sa valeur.
   for_each = local.inspection_nat_subnets
 
   route_table_id         = aws_route_table.inspection_nat[each.key].id
@@ -94,7 +128,11 @@ resource "aws_route" "inspection_nat_to_internet" {
 # Cette route empêche un retour direct vers le TGW sans inspection.
 # ==============================================================================
 
+
+# --- aws_route.inspection_nat_to_firewall ---
+# Retour : destination Application renvoyée vers le firewall, avant retour au TGW.
 resource "aws_route" "inspection_nat_to_firewall" {
+  # Une instance du bloc par entrée de cette map ; each.key est la clé et each.value sa valeur.
   for_each = local.inspection_nat_subnets
 
   route_table_id         = aws_route_table.inspection_nat[each.key].id
@@ -120,7 +158,11 @@ locals {
 # et vers le TGW au retour.
 # ==============================================================================
 
+
+# --- aws_route_table.inspection_firewall ---
+# Table de routage du VPC ; les blocs aws_route ajoutent les destinations et leurs cibles.
 resource "aws_route_table" "inspection_firewall" {
+  # Une instance du bloc par entrée de cette map ; each.key est la clé et each.value sa valeur.
   for_each = local.inspection_firewall_subnets
 
   vpc_id = module.inspection_vpc.vpc_id
@@ -133,7 +175,11 @@ resource "aws_route_table" "inspection_firewall" {
 }
 
 # Associe chaque subnet Firewall à sa table.
+
+# --- aws_route_table_association.inspection_firewall ---
+# Lie explicitement le subnet à sa table afin de ne pas utiliser la table principale par défaut.
 resource "aws_route_table_association" "inspection_firewall" {
+  # Une instance du bloc par entrée de cette map ; each.key est la clé et each.value sa valeur.
   for_each = local.inspection_firewall_subnets
 
   subnet_id      = each.value
@@ -145,7 +191,11 @@ resource "aws_route_table_association" "inspection_firewall" {
 # Envoie les destinations externes vers la NAT Gateway de la même AZ.
 # ==============================================================================
 
+
+# --- aws_route.inspection_firewall_to_nat ---
+# Aller : après inspection, sortie vers la NAT Gateway de la même AZ.
 resource "aws_route" "inspection_firewall_to_nat" {
+  # Une instance du bloc par entrée de cette map ; each.key est la clé et each.value sa valeur.
   for_each = local.inspection_firewall_subnets
 
   route_table_id         = aws_route_table.inspection_firewall[each.key].id
@@ -159,12 +209,17 @@ resource "aws_route" "inspection_firewall_to_nat" {
 # La route /16 est plus spécifique que la route par défaut vers la NAT.
 # ==============================================================================
 
+
+# --- aws_route.inspection_firewall_to_tgw ---
+# Retour : le /16 Application est plus spécifique que la route par défaut vers NAT.
 resource "aws_route" "inspection_firewall_to_tgw" {
+  # Une instance du bloc par entrée de cette map ; each.key est la clé et each.value sa valeur.
   for_each = local.inspection_firewall_subnets
 
   route_table_id         = aws_route_table.inspection_firewall[each.key].id
   destination_cidr_block = "10.0.0.0/16"
   transit_gateway_id     = module.central_tgw.tgw_id
 
+  # Dépendances explicites : attendre ces ressources en plus des dépendances déduites des références.
   depends_on = [module.inspection_tgw_attachment]
 }

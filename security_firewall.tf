@@ -1,4 +1,14 @@
 # ==============================================================================
+# FICHIER : security_firewall.tf
+# INSPECTION STATEFUL
+#
+# Rôle : Crée le groupe Suricata, la policy et un firewall avec un endpoint par AZ.
+# Liens : La règle drop sur une IP de test est conservée avant le pass TCP/443. Cette IP seule ne représente pas tout Google ; la règle n’inspecte pas le contenu TLS.
+# Les fichiers .tf de ce dossier forment un même module ; leur ordre de nom
+# ne fixe pas l’ordre de création. Les références et depends_on le déterminent.
+# ==============================================================================
+
+# ==============================================================================
 # GROUPE DE REGLES STATEFUL — TRAFIC SORTANT
 # Autorise les connexions TCP depuis le VPC Application vers le port 443.
 # Le port 443 est généralement utilisé par HTTPS.
@@ -6,6 +16,9 @@
 # sans déchiffrer TLS et sans analyser le contenu HTTPS.
 # ==============================================================================
 
+
+# --- aws_networkfirewall_rule_group.egress ---
+# Groupe de signatures Suricata évaluées dans l’ordre STRICT_ORDER.
 resource "aws_networkfirewall_rule_group" "egress" {
   name = "aws-lab-egress-rules"
 
@@ -56,9 +69,12 @@ resource "aws_networkfirewall_rule_group" "egress" {
 # Référence le groupe de règles autorisant les connexions sortantes TCP/443.
 # Par défaut, bloque le trafic établi qui ne correspond à aucune autorisation.
 # Cette configuration crée la policy et son groupe de règles.
-# Le Firewall, ses endpoints et les routes de steering seront ajoutés ensuite.
+# Le Firewall est déclaré ci-dessous ; les routes sont dans network_inspection_routes.tf.
 # ==============================================================================
 
+
+# --- aws_networkfirewall_firewall_policy.inspection ---
+# Relie les groupes de règles et définit les actions par défaut des moteurs.
 resource "aws_networkfirewall_firewall_policy" "inspection" {
   name = "aws-lab-inspection-policy"
 
@@ -104,10 +120,13 @@ resource "aws_networkfirewall_firewall_policy" "inspection" {
 # AWS NETWORK FIREWALL — VPC INSPECTION
 # Déploie le Firewall et lui applique notre policy.
 # Crée un endpoint dans chaque subnet Firewall : AZ-a et AZ-b.
-# Ces endpoints serviront de cibles dans les tables de routage Inspection.
-# Les routes de traffic steering seront ajoutées à l'étape suivante.
+# Ces endpoints sont les cibles des routes de steering du VPC Inspection.
+# Les routes de steering sont définies dans network_inspection_routes.tf.
 # ==============================================================================
 
+
+# --- aws_networkfirewall_firewall.inspection ---
+# Un firewall logique, avec un endpoint de traitement dans chacun des subnets associés.
 resource "aws_networkfirewall_firewall" "inspection" {
   name = "aws-lab-inspection-firewall"
 
